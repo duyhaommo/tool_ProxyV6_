@@ -20,7 +20,10 @@ from .store import Store
 log = logging.getLogger("v6gate")
 
 GROUPS_DIR = settings.DATA / "groups"
-DB = settings.DATA / "v6gate.db"
+# Ten file du lieu: giu "proxyhub.db" cua ban cu; neu may da dung "v6gate.db" thi doc file do
+DB = settings.DATA / "proxyhub.db"
+if not DB.exists() and (settings.DATA / "v6gate.db").exists():
+    DB = settings.DATA / "v6gate.db"
 PROTOCOLS = {"http": "HTTP", "socks5": "SOCKS5"}
 
 
@@ -40,7 +43,7 @@ def lan_ipv4() -> str:
         return "127.0.0.1"
 
 
-class V6Gate:
+class ProxyHub:
     def __init__(self):
         self.cfg = settings.load()
         GROUPS_DIR.mkdir(parents=True, exist_ok=True)
@@ -424,7 +427,8 @@ class V6Gate:
         """Chay 1 lan khi mo tool. Tra ve [(ten nhom, hanh dong, loi)].
         - Nhom dang chay san (dong tool nhung khong tat nhom): de nguyen; neu cfg da cu thi
           khoi dong lai de ap dung ban moi.
-        - Nhom khong chay: chi bat neu cong tac 'tu bat' dang bat VA nhom duoc chon;
+        - Nhom dang bat nhung 3proxy da chet ma may CHUA khoi dong lai: bat lai ngay.
+        - Nhom khong chay (sau khi khoi dong lai may): chi bat neu cong tac 'tu bat' dang bat VA nhom duoc chon;
           con lai dua ve trang thai Tat (khong tu bat nhom nao ngoai danh sach)."""
         auto_on = self.autostart_enabled()
         admin = ipv6.is_admin()
@@ -455,6 +459,18 @@ class V6Gate:
                 if not g["enabled"]:
                     self.store.set_enabled(gid, True)   # dang chay that -> dong bo trang thai
                 return []
+            if g["enabled"] and process.started_since_boot(self.paths(gid).pid):
+                # Nhom van dang 'bat' va may CHUA khoi dong lai, nhung 3proxy khong con chay
+                # (bi tat ngoai y muon, vd chet theo cua so tool) -> bat lai ngay, giu nguyen
+                # cong + IPv6. Truoc day nhom bi dua ve Tat -> trinh duyet dang dung bao loi proxy.
+                if not admin:
+                    raise PermissionError("can quyen Admin de bat lai nhom")
+                if problem:
+                    raise RuntimeError(problem)
+                log.warning("3proxy cua nhom '%s' da dung ngoai y muon (may chua khoi dong lai) "
+                            "-> bat lai voi cong va IPv6 cu", name)
+                self.enable_group(gid, progress)
+                return [(name, "restarted", None)]
             if auto_on and g["autostart"]:
                 if not admin:
                     raise PermissionError("can quyen Admin de tu bat nhom")

@@ -42,6 +42,33 @@ def exe_problem(exe: str) -> str | None:
     return None
 
 
+CREATE_BREAKAWAY_FROM_JOB = 0x01000000
+
+
+def boot_time() -> float | None:
+    """Thoi diem (epoch) may khoi dong lan gan nhat."""
+    try:
+        if os.name == "nt":
+            import ctypes
+            ms = ctypes.windll.kernel32.GetTickCount64()
+            ms = ms if isinstance(ms, int) else int(ms)
+            return time.time() - ms / 1000
+        with open("/proc/uptime") as f:
+            return time.time() - float(f.read().split()[0])
+    except Exception:
+        return None
+
+
+def started_since_boot(pidfile: Path) -> bool:
+    """3proxy cua nhom duoc bat SAU lan khoi dong may gan nhat (file pid ghi luc bat nhom).
+    True nghia la 3proxy chet bat thuong chu khong phai do tat/khoi dong lai may."""
+    bt = boot_time()
+    try:
+        return bt is not None and pidfile.stat().st_mtime > bt + 5
+    except OSError:
+        return False
+
+
 def _read_pid(pidfile: Path) -> int | None:
     try:
         return int(pidfile.read_text().strip())
@@ -87,9 +114,17 @@ def start(exe: str, cfg_path: Path, pidfile: Path, stderr_path: Path) -> int:
         raise RuntimeError(problem)
     flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
     with open(stderr_path, "ab") as err:
-        proc = subprocess.Popen([exe, str(cfg_path)], cwd=str(Path(exe).parent),
-                                stdout=err, stderr=err, stdin=subprocess.DEVNULL,
-                                creationflags=flags, close_fds=True)
+        def launch(extra: int):
+            return subprocess.Popen([exe, str(cfg_path)], cwd=str(Path(exe).parent),
+                                    stdout=err, stderr=err, stdin=subprocess.DEVNULL,
+                                    creationflags=flags | extra, close_fds=True)
+        try:
+            # Tach 3proxy khoi "Job" cua tool: neu tool duoc mo tu mot chuong trinh gom tien trinh
+            # con vao Job (tu dong giet khi Job dong), 3proxy se chet theo luc thoat tool
+            # -> trinh duyet dang dung proxy bao ERR_PROXY_CONNECTION_FAILED.
+            proc = launch(CREATE_BREAKAWAY_FROM_JOB)
+        except OSError:
+            proc = launch(0)              # Job khong cho tach ra: chay binh thuong
     time.sleep(1.5)
     if proc.poll() is not None:
         tail = ""
